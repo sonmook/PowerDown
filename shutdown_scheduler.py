@@ -8,377 +8,427 @@ import time
 from datetime import datetime, timedelta
 import ctypes
 
-# Forçamos o dark mode para manter a consistência da paleta de cores 'Premium'
+# ── Configurações Globais de Tema ─────────────────────────────────────────────
 ctk.set_appearance_mode("dark")  
 ctk.set_default_color_theme("blue")
 
-# ── Camada de Integração com o SO ─────────────────────────────────────────────
-# Como este app mexe com o sistema de energia, precisamos tratar as 
-# diferenças entre Windows, Linux e macOS.
+# Paleta de Cores 'Premium'
+COLORS = {
+    "background": "#0D0D0F",
+    "card": "#16161F",
+    "border": "#252535",
+    "accent": "#6C63FF",        # Roxo moderno para destaque
+    "accent_hover": "#8278FF",
+    "red": "#FF6B6B",
+    "red_hover": "#FF8585",
+    "green": "#3DD68C",
+    "text": "#E8E8F0",
+    "muted": "#6B6B8A",
+    "white": "#FFFFFF"
+}
 
-def shutdown_system(delay_seconds=0):
-    """Envia o comando de desligamento nativo de acordo com o SO do usuário."""
-    system = platform.system()
-    if system == "Windows":
-        # /s = shutdown, /t = tempo em segundos
-        os.system(f"shutdown /s /t {delay_seconds}")
-    elif system in ("Linux", "Darwin"): # Darwin = macOS
-        # Linux/Mac usam minutos em vez de segundos para agendamento futuro
-        minutes = max(1, delay_seconds // 60)
-        cmd = "sudo shutdown -h now" if delay_seconds == 0 else f"sudo shutdown -h +{minutes}"
-        os.system(cmd)
-
-def cancel_shutdown():
-    """Aborta o desligamento previamente agendado."""
-    system = platform.system()
-    if system == "Windows":
-        os.system("shutdown /a") # /a = abort
-    elif system in ("Linux", "Darwin"):
-        os.system("sudo shutdown -c") # -c = cancel
-
-# ── Design System (Paleta e Fontes) ───────────────────────────────────────────
-BG      = "#0D0D0F"
-CARD    = "#16161F"
-BORDER  = "#252535"
-ACCENT  = "#6C63FF" # Roxo moderno, excelente contraste com fundo escuro
-ACCENT_HOVER = "#8278FF"
-RED     = "#FF6B6B"
-RED_HOVER = "#FF8585"
-GREEN   = "#3DD68C"
-TEXT    = "#E8E8F0"
-MUTED   = "#6B6B8A"
-WHITE   = "#FFFFFF"
-
-# Dica de UI: Usar fontes monoespaçadas (Consolas/Courier) para números que 
-# mudam constantemente evita que o relógio "dance" (fique mudando de largura).
+# Tipografia
+# Fontes monoespaçadas evitam que o layout "pule" quando os números do relógio mudam
 FONT_UI = "Segoe UI" if platform.system() == "Windows" else "Helvetica"
 FONT_MONO = "Consolas" if platform.system() == "Windows" else "Courier New"
 
-# ── Componentes Customizados ──────────────────────────────────────────────────
+
+# ── Camada de Integração com o Sistema Operacional ────────────────────────────
+def schedule_shutdown(delay_in_seconds=0):
+    """
+    Envia o comando de desligamento nativo de acordo com o sistema operacional.
+    """
+    os_name = platform.system()
+    
+    if os_name == "Windows":
+        os.system(f"shutdown /s /t {delay_in_seconds}")
+    elif os_name in ("Linux", "Darwin"):
+        minutes = max(1, delay_in_seconds // 60)
+        command = "sudo shutdown -h now" if delay_in_seconds == 0 else f"sudo shutdown -h +{minutes}"
+        os.system(command)
+
+def abort_shutdown():
+    """
+    Cancela qualquer comando de desligamento previamente agendado no sistema.
+    """
+    os_name = platform.system()
+    
+    if os_name == "Windows":
+        os.system("shutdown /a")
+    elif os_name in ("Linux", "Darwin"):
+        os.system("sudo shutdown -c")
+
+
+# ── Componentes de Interface Customizados ─────────────────────────────────────
 class CTkSpinner(ctk.CTkFrame):
     """
-    O CustomTkinter não possui um widget nativo de Spinbox (aquelas caixinhas com setas de cima/baixo).
-    Então, criamos este componente customizado agrupando dois botões e um Entry.
+    Componente customizado de Spinbox (caixa de entrada com setas).
+    Agrupa um campo de texto e dois botões para incrementar/decrementar valores.
     """
-    def __init__(self, parent, var, lo, hi, label, **kw):
-        super().__init__(parent, fg_color="transparent", **kw)
-        self.var, self.lo, self.hi = var, lo, hi
+    def __init__(self, parent, variable, min_val, max_val, label_text, **kwargs):
+        super().__init__(parent, fg_color="transparent", **kwargs)
+        
+        self.variable = variable
+        self.min_val = min_val
+        self.max_val = max_val
 
-        btn_cfg = dict(width=40, height=24, fg_color=CARD, text_color=ACCENT,
-                       hover_color=BORDER, corner_radius=6, font=(FONT_UI, 12, "bold"))
+        button_config = {
+            "width": 40, "height": 24, "fg_color": COLORS["card"], 
+            "text_color": COLORS["accent"], "hover_color": COLORS["border"], 
+            "corner_radius": 6, "font": (FONT_UI, 12, "bold")
+        }
 
-        # Botão Cima
-        ctk.CTkButton(self, text="▲", command=self._inc, **btn_cfg).pack(fill="x", pady=(0, 4))
+        # Botão Incrementar (Cima)
+        btn_up = ctk.CTkButton(self, text="▲", command=self._increment_value, **button_config)
+        btn_up.pack(fill="x", pady=(0, 4))
 
-        # Campo Numérico
-        self.entry = ctk.CTkEntry(self, textvariable=var, width=50, height=45,
-                                  font=(FONT_MONO, 22, "bold"), fg_color=CARD, 
-                                  border_color=BORDER, text_color=TEXT, justify="center")
+        # Campo de Exibição Numérica
+        self.entry = ctk.CTkEntry(
+            self, textvariable=self.variable, width=50, height=45,
+            font=(FONT_MONO, 22, "bold"), fg_color=COLORS["card"], 
+            border_color=COLORS["border"], text_color=COLORS["text"], justify="center"
+        )
         self.entry.pack(pady=2)
 
-        # Botão Baixo
-        ctk.CTkButton(self, text="▼", command=self._dec, **btn_cfg).pack(fill="x", pady=(4, 0))
+        # Botão Decrementar (Baixo)
+        btn_down = ctk.CTkButton(self, text="▼", command=self._decrement_value, **button_config)
+        btn_down.pack(fill="x", pady=(4, 0))
 
-        # Rótulo (ex: "HORAS", "MIN")
-        ctk.CTkLabel(self, text=label.upper(), font=(FONT_UI, 10, "bold"),
-                     text_color=MUTED).pack(pady=(4, 0))
+        # Rótulo Indicativo (ex: "HORAS")
+        lbl_indicator = ctk.CTkLabel(
+            self, text=label_text.upper(), font=(FONT_UI, 10, "bold"), text_color=COLORS["muted"]
+        )
+        lbl_indicator.pack(pady=(4, 0))
 
-    def _inc(self):
-        try: v = int(self.var.get())
-        except: v = 0
-        self.var.set(f"{min(v + 1, self.hi):02d}")
+    def _increment_value(self):
+        try:
+            current_val = int(self.variable.get())
+        except ValueError:
+            current_val = 0
+        self.variable.set(f"{min(current_val + 1, self.max_val):02d}")
 
-    def _dec(self):
-        try: v = int(self.var.get())
-        except: v = 0
-        self.var.set(f"{max(v - 1, self.lo):02d}")
+    def _decrement_value(self):
+        try:
+            current_val = int(self.variable.get())
+        except ValueError:
+            current_val = 0
+        self.variable.set(f"{max(current_val - 1, self.min_val):02d}")
 
-def add_colon(parent):
-    """Função auxiliar para adicionar os ':' separadores entre os spinners de tempo."""
-    ctk.CTkLabel(parent, text=":", font=(FONT_MONO, 24, "bold"),
-                 text_color=MUTED).pack(side="left", pady=(0, 20), padx=5)
+def create_time_separator(parent):
+    """Cria os dois pontos ':' estilizados para separar os campos de tempo."""
+    separator = ctk.CTkLabel(
+        parent, text=":", font=(FONT_MONO, 24, "bold"), text_color=COLORS["muted"]
+    )
+    separator.pack(side="left", pady=(0, 20), padx=5)
+
 
 # ── Aplicação Principal ───────────────────────────────────────────────────────
-class PowerDownCTK(ctk.CTk):
-    W, H = 480, 800  
+class PowerDownApp(ctk.CTk):
+    WINDOW_WIDTH = 480
+    WINDOW_HEIGHT = 800  
 
     def __init__(self):
-        super().__init__(fg_color=BG)
-        self.title("PowerDown")
-        self.resizable(False, False) # Impede a quebra do layout responsivo
-        self.geometry(f"{self.W}x{self.H}+120+60")
-
-        self._configurar_icone()
-
-        # Variáveis de Estado da Aplicação
-        self.active    = False
-        self.remaining = 0
-        self.total     = 0
+        super().__init__(fg_color=COLORS["background"])
         
-        # Variáveis atreladas aos campos de input da interface
-        self.h_var  = ctk.StringVar(value="00")
-        self.m_var  = ctk.StringVar(value="30")
-        self.s_var  = ctk.StringVar(value="00")
-        self.ch_var = ctk.StringVar(value="22")
-        self.cm_var = ctk.StringVar(value="00")
+        self.title("PowerDown")
+        self.resizable(False, False)
+        self.geometry(f"{self.WINDOW_WIDTH}x{self.WINDOW_HEIGHT}+120+60")
 
-        self._build_ui()
-        self._tick()
-        self._idle_spin(0) # Inicia a animação do anel aguardando ação
+        self._setup_taskbar_icon()
 
-    def _configurar_icone(self):
+        # Estado interno da aplicação
+        self.is_timer_active = False
+        self.remaining_seconds = 0
+        self.total_seconds = 0
+        
+        # Variáveis vinculadas à interface
+        self.timer_hours_var = ctk.StringVar(value="00")
+        self.timer_minutes_var = ctk.StringVar(value="30")
+        self.timer_seconds_var = ctk.StringVar(value="00")
+        
+        self.exact_hour_var = ctk.StringVar(value="22")
+        self.exact_minute_var = ctk.StringVar(value="00")
+
+        # Inicialização
+        self._build_interface()
+        self._start_live_clock()
+        self._animate_idle_ring(0)
+
+    def _setup_taskbar_icon(self):
         """
-        Hack crítico para o Windows: O Windows costuma agrupar apps Python 
-        sob o ícone padrão da linguagem na Barra de Tarefas. 
-        Usamos o ctypes para registrar um 'App ID' único para este processo, 
-        forçando o SO a renderizar nosso .ico corretamente.
+        Garante que o Windows exiba o ícone correto na barra de tarefas,
+        evitando o agrupamento padrão do Python.
         """
         try:
             if platform.system() == "Windows":
-                myappid = 'emerson.powerdown.gradient_v2'
-                ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(myappid)
+                app_id = 'emerson.powerdown.gradient_v2'
+                ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(app_id)
 
             script_dir = os.path.dirname(os.path.abspath(__file__))
             icon_path = os.path.join(script_dir, "iconDown.ico")
             self.iconbitmap(icon_path)
             
-        except Exception as e:
-            print(f"Aviso: Ícone não carregado. Isso não afeta a funcionalidade. Erro: {e}")
+        except Exception as error:
+            print(f"Aviso: Ícone não carregado. Erro: {error}")
 
-    def _build_ui(self):
-        """Monta toda a estrutura visual do app."""
+    def _build_interface(self):
+        """Constrói todos os elementos visuais da tela."""
         
-        # --- CABEÇALHO ---
-        hdr = ctk.CTkFrame(self, fg_color="transparent")
-        hdr.pack(fill="x", pady=(25, 10))
+        # 1. Cabeçalho
+        header_frame = ctk.CTkFrame(self, fg_color="transparent")
+        header_frame.pack(fill="x", pady=(25, 10))
 
-        ctk.CTkLabel(hdr, text="POWERDOWN", font=(FONT_UI, 28, "bold"), text_color=ACCENT).pack()
-        self.lbl_clock = ctk.CTkLabel(hdr, text="", font=(FONT_MONO, 12), text_color=MUTED)
-        self.lbl_clock.pack(pady=(2, 0))
+        lbl_title = ctk.CTkLabel(header_frame, text="POWERDOWN", font=(FONT_UI, 28, "bold"), text_color=COLORS["accent"])
+        lbl_title.pack()
+        
+        self.lbl_live_clock = ctk.CTkLabel(header_frame, text="", font=(FONT_MONO, 12), text_color=COLORS["muted"])
+        self.lbl_live_clock.pack(pady=(2, 0))
 
-        # --- ÁREA DO GRÁFICO (CANVAS) ---
-        # Como o CustomTkinter não desenha vetores facilmente, 
-        # chamamos o Canvas original do Tkinter para desenhar o anel de progresso.
-        CW, CH = self.W, 240
-        cx, cy, r = CW // 2, CH // 2, 105 
-        self.cx, self.cy, self.r = cx, cy, r
+        # 2. Área do Gráfico Circular (Canvas)
+        canvas_height = 240
+        center_x = self.WINDOW_WIDTH // 2
+        center_y = canvas_height // 2
+        radius = 105 
 
-        self.cv = tk.Canvas(self, width=CW, height=CH, bg=BG, highlightthickness=0)
-        self.cv.pack()
+        self.canvas = tk.Canvas(self, width=self.WINDOW_WIDTH, height=canvas_height, bg=COLORS["background"], highlightthickness=0)
+        self.canvas.pack()
 
         # Fundo do anel
-        self.cv.create_arc(cx-r, cy-r, cx+r, cy+r, start=90, extent=360,
-                           outline=BORDER, width=8, style="arc")
-        # Anel de progresso que vai diminuindo
-        self.arc = self.cv.create_arc(cx-r, cy-r, cx+r, cy+r, start=90, extent=0,
-                                      outline=MUTED, width=8, style="arc")
+        self.canvas.create_arc(
+            center_x - radius, center_y - radius, center_x + radius, center_y + radius, 
+            start=90, extent=360, outline=COLORS["border"], width=8, style="arc"
+        )
         
-        self.lbl_ring = self.cv.create_text(cx, cy - 10, text="00:00:00",
-                                            font=(FONT_MONO, 28, "bold"), fill=TEXT)
-        self.lbl_sub  = self.cv.create_text(cx, cy + 24, text="aguardando",
-                                            font=(FONT_UI, 10), fill=MUTED)
-
-        # z-index hack: Força os textos a ficarem por cima do arco, 
-        # caso a janela seja redimensionada ou renderize de forma sobreposta.
-        self.cv.tag_raise(self.lbl_ring)
-        self.cv.tag_raise(self.lbl_sub)
-
-        # --- ABAS DE CONFIGURAÇÃO ---
-        self.tabs = ctk.CTkTabview(self, width=420, height=200, fg_color=CARD,
-                                   segmented_button_selected_color=ACCENT,
-                                   segmented_button_selected_hover_color=ACCENT_HOVER)
-        self.tabs.pack(pady=(15, 10))
+        # Anel de progresso dinâmico
+        self.progress_arc = self.canvas.create_arc(
+            center_x - radius, center_y - radius, center_x + radius, center_y + radius, 
+            start=90, extent=0, outline=COLORS["muted"], width=8, style="arc"
+        )
         
-        tab_t = self.tabs.add("⏱ TEMPORIZADOR")
-        tab_c = self.tabs.add("🕐 HORÁRIO EXATO")
+        self.lbl_countdown_timer = self.canvas.create_text(
+            center_x, center_y - 10, text="00:00:00", font=(FONT_MONO, 28, "bold"), fill=COLORS["text"]
+        )
+        self.lbl_status_subtitle = self.canvas.create_text(
+            center_x, center_y + 24, text="aguardando", font=(FONT_UI, 10), fill=COLORS["muted"]
+        )
 
-        # Tab: Temporizador (Daqui a X horas/minutos)
-        spin_row = ctk.CTkFrame(tab_t, fg_color="transparent")
-        spin_row.pack(pady=10)
+        self.canvas.tag_raise(self.lbl_countdown_timer)
+        self.canvas.tag_raise(self.lbl_status_subtitle)
 
-        CTkSpinner(spin_row, self.h_var, 0, 23, "horas").pack(side="left", padx=10)
-        add_colon(spin_row)
-        CTkSpinner(spin_row, self.m_var, 0, 59, "min").pack(side="left", padx=10)
-        add_colon(spin_row)
-        CTkSpinner(spin_row, self.s_var, 0, 59, "seg").pack(side="left", padx=10)
-
-        # Botões de atalho rápido (Presets)
-        pr = ctk.CTkFrame(tab_t, fg_color="transparent")
-        pr.pack(pady=(10, 0))
-        presets = [("15 min", 0, 15, 0), ("30 min", 0, 30, 0), 
-                   ("1 hora", 1, 0, 0), ("2 horas", 2, 0, 0)]
+        # 3. Abas de Configuração
+        self.tab_view = ctk.CTkTabview(
+            self, width=420, height=200, fg_color=COLORS["card"],
+            segmented_button_selected_color=COLORS["accent"],
+            segmented_button_selected_hover_color=COLORS["accent_hover"]
+        )
+        self.tab_view.pack(pady=(15, 10))
         
-        for lbl, h, m, s in presets:
-            ctk.CTkButton(pr, text=lbl, width=60, height=28, fg_color=BG, text_color=TEXT,
-                          hover_color=BORDER, font=(FONT_UI, 11, "bold"), corner_radius=6,
-                          command=lambda h=h,m=m,s=s: self._preset(h,m,s)).pack(side="left", padx=5)
+        tab_timer = self.tab_view.add("⏱ TEMPORIZADOR")
+        tab_exact = self.tab_view.add("🕐 HORÁRIO EXATO")
 
-        # Tab: Horário Exato (Desligar às X horas)
-        cr = ctk.CTkFrame(tab_c, fg_color="transparent")
-        cr.pack(pady=20)
-        CTkSpinner(cr, self.ch_var, 0, 23, "horas").pack(side="left", padx=15)
-        add_colon(cr)
-        CTkSpinner(cr, self.cm_var, 0, 59, "min").pack(side="left", padx=15)
+        # Configuração: Temporizador
+        spinner_frame = ctk.CTkFrame(tab_timer, fg_color="transparent")
+        spinner_frame.pack(pady=10)
 
-        # --- BOTÕES DE AÇÃO ---
-        btn_row = ctk.CTkFrame(self, fg_color="transparent")
-        btn_row.pack(pady=10)
+        CTkSpinner(spinner_frame, self.timer_hours_var, 0, 23, "horas").pack(side="left", padx=10)
+        create_time_separator(spinner_frame)
+        CTkSpinner(spinner_frame, self.timer_minutes_var, 0, 59, "min").pack(side="left", padx=10)
+        create_time_separator(spinner_frame)
+        CTkSpinner(spinner_frame, self.timer_seconds_var, 0, 59, "seg").pack(side="left", padx=10)
 
-        self.btn_go = ctk.CTkButton(btn_row, text="AGENDAR", fg_color=ACCENT, hover_color=ACCENT_HOVER,
-                                    font=(FONT_UI, 13, "bold"), height=45, width=150, corner_radius=8,
-                                    command=self._start)
-        self.btn_go.pack(side="left", padx=10)
-
-        self.btn_no = ctk.CTkButton(btn_row, text="CANCELAR", fg_color=BORDER, text_color=MUTED, 
-                                    hover_color=RED_HOVER, font=(FONT_UI, 13, "bold"), height=45, 
-                                    width=150, corner_radius=8, state="disabled", command=self._cancel)
-        self.btn_no.pack(side="left", padx=10)
-
-        # --- TERMINAL DE LOGS ---
-        self.log = ctk.CTkTextbox(self, height=70, width=420, fg_color=CARD, text_color=GREEN,
-                                  font=(FONT_MONO, 11), border_width=1, border_color=BORDER,
-                                  corner_radius=8, wrap="word")
-        self.log.pack(pady=(15, 5))
-        self.log.configure(state="disabled")
-
-        ctk.CTkLabel(self, text=f"© 2026 PowerDown • {platform.system()} {platform.release()}",
-                     font=(FONT_UI, 10), text_color=MUTED).pack()
-
-        self._log(f"Sistema: {platform.system()} {platform.release()}")
-        self._log("Pronto. Configure o tempo e clique em Agendar.")
-
-    def _preset(self, h, m, s):
-        """Preenche o temporizador rapidamente através dos botões de atalho."""
-        self.h_var.set(f"{h:02d}")
-        self.m_var.set(f"{m:02d}")
-        self.s_var.set(f"{s:02d}")
-
-    def _log(self, msg):
-        """Gerencia o terminal interno, adicionando timestamps automáticos."""
-        ts = datetime.now().strftime("%H:%M:%S")
-        self.log.configure(state="normal")
-        self.log.insert("end", f"[{ts}] {msg}\n")
-        self.log.see("end") # Força o scroll a descer para a última mensagem
-        self.log.configure(state="disabled")
-
-    def _tick(self):
-        """Atualiza o relógio principal do cabeçalho a cada 1 segundo sem travar a thread."""
-        now = datetime.now().strftime("%a, %d/%m/%Y  •  %H:%M:%S")
-        self.lbl_clock.configure(text=now)
-        self.after(1000, self._tick)
-
-    def _idle_spin(self, a):
-        """Cria um efeito de radar rodando no anel enquanto o app aguarda o usuário."""
-        if not self.active:
-            self.cv.itemconfig(self.arc, extent=28, start=90 + a, outline=BORDER)
-            self.after(28, lambda: self._idle_spin((a + 4) % 360))
-
-    def _set_arc(self, frac):
-        """Pinta o anel de vermelho dinamicamente quando o tempo está acabando (últimos 25%)."""
-        color = ACCENT if frac > 0.25 else RED
-        self.cv.itemconfig(self.arc, extent=-360 * frac, start=90, outline=color)
-
-    def _start(self):
-        """Faz os cálculos matemáticos para transformar o tempo escolhido em segundos totais."""
-        if self.active: return
-
-        mode = self.tabs.get()
+        # Botões de Atalho (Presets)
+        preset_frame = ctk.CTkFrame(tab_timer, fg_color="transparent")
+        preset_frame.pack(pady=(10, 0))
         
-        if mode == "⏱ TEMPORIZADOR":
+        presets = [("15 min", 0, 15, 0), ("30 min", 0, 30, 0), ("1 hora", 1, 0, 0), ("2 horas", 2, 0, 0)]
+        
+        for label, h, m, s in presets:
+            btn_preset = ctk.CTkButton(
+                preset_frame, text=label, width=60, height=28, fg_color=COLORS["background"], 
+                text_color=COLORS["text"], hover_color=COLORS["border"], font=(FONT_UI, 11, "bold"), 
+                corner_radius=6, command=lambda h=h, m=m, s=s: self._apply_preset(h, m, s)
+            )
+            btn_preset.pack(side="left", padx=5)
+
+        # Configuração: Horário Exato
+        exact_time_frame = ctk.CTkFrame(tab_exact, fg_color="transparent")
+        exact_time_frame.pack(pady=20)
+        
+        CTkSpinner(exact_time_frame, self.exact_hour_var, 0, 23, "horas").pack(side="left", padx=15)
+        create_time_separator(exact_time_frame)
+        CTkSpinner(exact_time_frame, self.exact_minute_var, 0, 59, "min").pack(side="left", padx=15)
+
+        # 4. Botões de Ação Principal
+        action_frame = ctk.CTkFrame(self, fg_color="transparent")
+        action_frame.pack(pady=10)
+
+        self.btn_schedule = ctk.CTkButton(
+            action_frame, text="AGENDAR", fg_color=COLORS["accent"], hover_color=COLORS["accent_hover"],
+            font=(FONT_UI, 13, "bold"), height=45, width=150, corner_radius=8, command=self._start_countdown
+        )
+        self.btn_schedule.pack(side="left", padx=10)
+
+        self.btn_cancel = ctk.CTkButton(
+            action_frame, text="CANCELAR", fg_color=COLORS["border"], text_color=COLORS["muted"], 
+            hover_color=COLORS["red_hover"], font=(FONT_UI, 13, "bold"), height=45, width=150, 
+            corner_radius=8, state="disabled", command=self._cancel_countdown
+        )
+        self.btn_cancel.pack(side="left", padx=10)
+
+        # 5. Terminal de Logs
+        self.log_console = ctk.CTkTextbox(
+            self, height=70, width=420, fg_color=COLORS["card"], text_color=COLORS["green"],
+            font=(FONT_MONO, 11), border_width=1, border_color=COLORS["border"], corner_radius=8, wrap="word"
+        )
+        self.log_console.pack(pady=(15, 5))
+        self.log_console.configure(state="disabled")
+
+        lbl_footer = ctk.CTkLabel(
+            self, text=f"© {datetime.now().year} PowerDown • {platform.system()} {platform.release()}",
+            font=(FONT_UI, 10), text_color=COLORS["muted"]
+        )
+        lbl_footer.pack()
+
+        self._append_log(f"Sistema: {platform.system()} {platform.release()}")
+        self._append_log("Pronto. Configure o tempo e clique em Agendar.")
+
+    def _apply_preset(self, hours, minutes, seconds):
+        """Preenche rapidamente o temporizador."""
+        self.timer_hours_var.set(f"{hours:02d}")
+        self.timer_minutes_var.set(f"{minutes:02d}")
+        self.timer_seconds_var.set(f"{seconds:02d}")
+
+    def _append_log(self, message):
+        """Adiciona uma mensagem ao terminal visual com timestamp."""
+        timestamp = datetime.now().strftime("%H:%M:%S")
+        self.log_console.configure(state="normal")
+        self.log_console.insert("end", f"[{timestamp}] {message}\n")
+        self.log_console.see("end")
+        self.log_console.configure(state="disabled")
+
+    def _start_live_clock(self):
+        """Atualiza o relógio principal do cabeçalho a cada 1 segundo."""
+        current_time = datetime.now().strftime("%a, %d/%m/%Y  •  %H:%M:%S")
+        self.lbl_live_clock.configure(text=current_time)
+        self.after(1000, self._start_live_clock)
+
+    def _animate_idle_ring(self, angle):
+        """Cria um efeito de radar no anel enquanto o app não está ativo."""
+        if not self.is_timer_active:
+            self.canvas.itemconfig(self.progress_arc, extent=28, start=90 + angle, outline=COLORS["border"])
+            self.after(28, lambda: self._animate_idle_ring((angle + 4) % 360))
+
+    def _update_progress_ring(self, fraction_remaining):
+        """Muda a cor do anel para vermelho nos últimos 25% do tempo."""
+        ring_color = COLORS["accent"] if fraction_remaining > 0.25 else COLORS["red"]
+        self.canvas.itemconfig(self.progress_arc, extent=-360 * fraction_remaining, start=90, outline=ring_color)
+
+    def _start_countdown(self):
+        """Valida os inputs, calcula o tempo e inicia o agendamento."""
+        if self.is_timer_active: 
+            return
+
+        active_tab = self.tab_view.get()
+        
+        if active_tab == "⏱ TEMPORIZADOR":
             try:
-                h = int(self.h_var.get())
-                m = int(self.m_var.get())
-                s = int(self.s_var.get())
+                hours = int(self.timer_hours_var.get())
+                minutes = int(self.timer_minutes_var.get())
+                seconds = int(self.timer_seconds_var.get())
             except ValueError:
-                messagebox.showerror("Erro", "Valores inválidos.")
+                messagebox.showerror("Erro", "Valores inválidos inseridos no temporizador.")
                 return
             
-            total = h * 3600 + m * 60 + s
-            if total <= 0:
+            calculated_total = hours * 3600 + minutes * 60 + seconds
+            if calculated_total <= 0:
                 messagebox.showwarning("Atenção", "Defina um tempo maior que zero.")
                 return
             
-            at = (datetime.now() + timedelta(seconds=total)).strftime("%H:%M:%S")
-            self._log(f"Agendado: em {h:02d}h {m:02d}m {s:02d}s (às {at})")
+            shutdown_time = (datetime.now() + timedelta(seconds=calculated_total)).strftime("%H:%M:%S")
+            self._append_log(f"Agendado: em {hours:02d}h {minutes:02d}m {seconds:02d}s (às {shutdown_time})")
             
         else: # Aba Horário Exato
             try:
-                ch = int(self.ch_var.get())
-                cm = int(self.cm_var.get())
+                target_hour = int(self.exact_hour_var.get())
+                target_minute = int(self.exact_minute_var.get())
             except ValueError:
-                messagebox.showerror("Erro", "Horário inválido.")
+                messagebox.showerror("Erro", "Horário exato inválido.")
                 return
             
             now = datetime.now()
-            tgt = now.replace(hour=ch, minute=cm, second=0, microsecond=0)
+            target_datetime = now.replace(hour=target_hour, minute=target_minute, second=0, microsecond=0)
             
-            # Se o horário escolhido já passou hoje, agenda para amanhã
-            if tgt <= now:
-                tgt += timedelta(days=1)
+            # Agenda para o dia seguinte se o horário já passou
+            if target_datetime <= now:
+                target_datetime += timedelta(days=1)
                 
-            total = int((tgt - now).total_seconds())
-            at = tgt.strftime("%H:%M")
-            self._log(f"Agendado: às {at} (em {total//3600:02d}h {(total%3600)//60:02d}m)")
+            calculated_total = int((target_datetime - now).total_seconds())
+            shutdown_time = target_datetime.strftime("%H:%M")
+            self._append_log(f"Agendado: às {shutdown_time} (em {calculated_total//3600:02d}h {(calculated_total%3600)//60:02d}m)")
 
-        self.remaining = total
-        self.total     = total
-        self.active    = True
+        self.remaining_seconds = calculated_total
+        self.total_seconds = calculated_total
+        self.is_timer_active = True
 
-        # Troca de estados dos botões
-        self.btn_go.configure(state="disabled", fg_color=BORDER, text_color=MUTED)
-        self.btn_no.configure(state="normal", fg_color=RED, text_color=WHITE)
-        self.cv.itemconfig(self.lbl_sub, text=f"desligando às {at}")
+        # Atualiza Interface Visual (Botões e Status)
+        self.btn_schedule.configure(state="disabled", fg_color=COLORS["border"], text_color=COLORS["muted"])
+        self.btn_cancel.configure(state="normal", fg_color=COLORS["red"], text_color=COLORS["white"])
+        self.canvas.itemconfig(self.lbl_status_subtitle, text=f"desligando às {shutdown_time}")
 
-        shutdown_system(total)
+        # Envia comando para o SO
+        schedule_shutdown(calculated_total)
         
-        # CRÍTICO: Rodamos o cronômetro visual numa Thread separada 
-        # para o `time.sleep(1)` não congelar a janela do usuário.
-        threading.Thread(target=self._countdown, daemon=True).start()
+        # Executa o loop do cronômetro em Background (Thread) para não travar a UI
+        threading.Thread(target=self._countdown_loop, daemon=True).start()
 
-    def _countdown(self):
-        """Lógica do cronômetro regressivo rodando em background."""
-        while self.remaining > 0 and self.active:
-            h = self.remaining // 3600
-            m = (self.remaining % 3600) // 60
-            s = self.remaining % 60
-            display = f"{h:02d}:{m:02d}:{s:02d}"
-            frac    = self.remaining / self.total
+    def _countdown_loop(self):
+        """Processo executado em segundo plano para decrementar o tempo."""
+        while self.remaining_seconds > 0 and self.is_timer_active:
+            hours = self.remaining_seconds // 3600
+            minutes = (self.remaining_seconds % 3600) // 60
+            seconds = self.remaining_seconds % 60
             
-            # Usamos o `after(0, ...)` para mandar a thread secundária 
-            # atualizar a interface na thread principal do Tkinter de forma segura.
-            self.after(0, lambda d=display, f=frac: (
-                self.cv.itemconfig(self.lbl_ring, text=d),
-                self._set_arc(f)
+            formatted_time = f"{hours:02d}:{minutes:02d}:{seconds:02d}"
+            fraction = self.remaining_seconds / self.total_seconds
+            
+            # Utiliza after para atualizar elementos da interface na Thread principal de forma segura
+            self.after(0, lambda t=formatted_time, f=fraction: (
+                self.canvas.itemconfig(self.lbl_countdown_timer, text=t),
+                self._update_progress_ring(f)
             ))
+            
             time.sleep(1)
-            self.remaining -= 1
+            self.remaining_seconds -= 1
 
-        if self.active:
-            self.after(0, self._done)
+        if self.is_timer_active:
+            self.after(0, self._on_countdown_finished)
 
-    def _done(self):
-        self.active = False
-        self._log("Contagem finalizada. Sistema sendo desligado…")
-        self.cv.itemconfig(self.lbl_ring, text="00:00:00")
-        self.cv.itemconfig(self.lbl_sub, text="desligando…")
+    def _on_countdown_finished(self):
+        """Ações executadas quando o cronômetro zera naturalmente."""
+        self.is_timer_active = False
+        self._append_log("Contagem finalizada. O sistema será desligado agora...")
+        self.canvas.itemconfig(self.lbl_countdown_timer, text="00:00:00")
+        self.canvas.itemconfig(self.lbl_status_subtitle, text="desligando...")
 
-    def _cancel(self):
-        """Manda o comando pro SO cancelar o timer e reseta a interface."""
-        if not self.active: return
-        self.active = False
+    def _cancel_countdown(self):
+        """Interrompe o cronômetro, aborta o desligamento do SO e reseta a interface."""
+        if not self.is_timer_active: 
+            return
+            
+        self.is_timer_active = False
+        abort_shutdown()
         
-        cancel_shutdown()
+        self._append_log("Agendamento CANCELADO pelo usuário.")
+        self.canvas.itemconfig(self.lbl_countdown_timer, text="00:00:00")
+        self.canvas.itemconfig(self.lbl_status_subtitle, text="cancelado")
+        self._update_progress_ring(0)
         
-        self._log("Agendamento CANCELADO pelo usuário.")
-        self.cv.itemconfig(self.lbl_ring, text="00:00:00")
-        self.cv.itemconfig(self.lbl_sub,  text="cancelado")
-        self._set_arc(0)
+        self.btn_schedule.configure(state="normal", fg_color=COLORS["accent"], text_color=COLORS["white"])
+        self.btn_cancel.configure(state="disabled", fg_color=COLORS["border"], text_color=COLORS["muted"])
         
-        self.btn_go.configure(state="normal", fg_color=ACCENT, text_color=WHITE)
-        self.btn_no.configure(state="disabled", fg_color=BORDER, text_color=MUTED)
-        
-        self._idle_spin(0) # Retorna a animação de repouso do anel
+        self._animate_idle_ring(0)
+
 
 if __name__ == "__main__":
-    app = PowerDownCTK()
+    app = PowerDownApp()
     app.mainloop()
